@@ -5,7 +5,7 @@
     
 '''
 
-VERSION = "1.061"
+VERSION = "1.062"
 
 AP_PW = "Sensor.N0de"
 

@@ -30,6 +30,7 @@ import ssl
 import time
 import ipaddress
 import busio
+import json
 
 ANALOG_SENSOR_MAX_UPDATE_INTERVAL = 300		# max amt of time (secs) between updates for analog sensors (e.g. temp, humidity) to HA
 
@@ -634,13 +635,39 @@ def computeTimeBackoff(seed):
     if delay > maxDelay: delay = maxDelay
     return delay
 
-def httpPost(targetUrl,headers,jsonData):
+def printResponseData(response):
+    # prints data for diagnostic analysis
+    print("\n\nResponse Data:\n\n")
+    try:
+        print("Status:",response.status_code,"\n\n")
+    except Exception as e:
+        print("Exception:",e,"\n\n")
+    try:
+        reason = response.reason
+        if isinstance(reason, (bytes, bytearray)):
+            reason = reason.decode("utf-8")
+        print("Reason:",reason,"\n\n")
+    except Exception as e:
+        print("Exception:",e,"\n\n")
+    try:
+        print("Headers:",response.headers,"\n\n")
+    except Exception as e:
+        print("Exception:",e,"\n\n")
+    try:
+        print("Body Text:",response.text,"\n\n")
+    except Exception as e:
+        print("Exception:",e,"\n\n")
+
+def httpPost(targetUrl,headers,data):
     #
     #	Posts data to HA
     #
     wd_feed()
+    # first convert to JSON
+    jsonData = json.dumps(data)
+    wd_feed()
     try: 
-        response = requests.post(targetUrl,headers=headers,json=jsonData,timeout=HTTP_TIMEOUT)
+        response = requests.post(targetUrl,headers=headers,data=jsonData,timeout=HTTP_TIMEOUT)
     except:
         wd_feed()
         print("Error in Send Data")
@@ -652,10 +679,13 @@ def httpPost(targetUrl,headers,jsonData):
     else:
         wd_feed()
         print("Status Code = ",response.status_code,"\n")
+        #printResponseData(response)
+        if response:
+            response.close()
         # if we don't get successful status code - RESTART
         if response.status_code <= 199 or response.status_code >= 300:
             if response.status_code >= 400 or response.status_code <= 499:
-                print("\n\n---> ERROR unavailable IP Add response from server - Response Code = ",response.status_code,"\n\nRESTARTING INTO AP MODE...\n\n")
+                print("\n\n---> ERROR 'Bad Request' from server - Response Code = ",response.status_code,"\n\nRESTARTING INTO AP MODE...\n\n")
                 restartIntoAPMode()
             else:
                 print("\n\nALERT: Unknown Illegal Status Code Received - Status Code = ",response.status_code,"\n\nRESTARTING Pico...\n\n")
@@ -704,6 +734,8 @@ def sendSensorData(sensorValue,ssid,pw,sensorData,targetUrl):
     gc.collect()
     print("\nSending Sensor Data for sensor: ",sensorData['attributes']['friendly_name']," with data = ",sensorData['state'])
     print("targetUrl: ",targetUrl)
+    print("headers: ",headers)
+    print("sensorData: ",sensorData)
     # post data to ha
     wd_feed()
     status = httpPost(targetUrl,headers,sensorData)
@@ -1108,7 +1140,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     #
     headers = {
         "Authorization":"Bearer "+homeAssistantLongLivedAccessToken,
-        "Content-Type":"application/json",
+        "Content-Type":"application/json"
         }
     #
     #	Build Data Objects for HA Sensors
