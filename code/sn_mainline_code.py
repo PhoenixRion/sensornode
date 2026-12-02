@@ -18,6 +18,7 @@ from globals import STATUS_UPDATE_ACTIVE_DURATION_DEFAULT,LED_BLINK_DURATION_WD_
 from globals import INTERNET_CONNECTIVITY_CHECK_DURATION,WAIT_TIME_TICK,SENSORNODE_TYPE,S2_SENSOR_TYPE_DEFAULT,S2_TEMP_SENSOR_SAMPLING_INTERVAL_DEFAULT
 
 import adafruit_ahtx0
+import adafruit_htu31d
 import adafruit_requests
 from sensorNodeUtils import wifi_reconnect,getSettingValueFromSettingsJson,getSleJumperEnables,Timer,getPicoIdShort,wd_feed,getPicoID,getSensorNodeDeviceName,getBoolSetting
 from sensorNodeUtils import getWifiSSID,getWifiPW,countLedTicks,turnOnWatchDog,updateCountSetting,getWatchDogIsRunning,getReportCounts, restartIntoStationMode,restartIntoAPMode
@@ -39,6 +40,7 @@ ANALOG_SENSOR_MAX_UPDATE_INTERVAL = 300		# max amt of time (secs) between update
 #****************************************** I2C INTERNAL TEMP,HUMIDITY SENSORS ********************************
 #
 #	Currently the only I2C peripherals supported are AHT20 temp and humidity sensors
+#   Experimental support for HTU31D
 #
 
 TEMP_HUMID_UPDATE_ENABLED_DEFAULT = True
@@ -500,19 +502,38 @@ def detectI2cPeripherals():
     else:
         print("\n\nFOUND I2C BUS\n\n")
         i2cAvailable = True
+
+    #
+    #	look for temp/humid sensor on i2c bus
+    #
     i2cUpdateEnabled = False
     if i2cAvailable:
         #
-        #	look for temp/humid sensor on i2c bus
+        #	look for AHTx0 first
         #
         try:
             tempHumidSensor = adafruit_ahtx0.AHTx0(i2c)
+            sensorName = "AHT20"
         except:
-            return i2cUpdateEnabled
-        else:
-            if TEMP_HUMID_UPDATE_ENABLED_DEFAULT:
-                print("AHT20")
-                i2cUpdateEnabled = True
+            tempHumidSensor = None
+
+        #
+        #   look for HTU31D if AHTx0 not found
+        #   check both addresses supported based on jumper
+        #
+        if tempHumidSensor is None:
+            for addr in (0x40, 0x41):
+                try:
+                    tempHumidSensor = adafruit_htu31d.HTU31D(i2c, address=addr)
+                    sensorName = "HTU31D"
+                    break
+                except Exception:
+                    tempHumidSensor = None
+         
+        if tempHumidSensor is not None and TEMP_HUMID_UPDATE_ENABLED_DEFAULT:
+            print(sensorName)
+            i2cUpdateEnabled = True
+
     return i2cUpdateEnabled
 
 def getTempHumidReadings():
