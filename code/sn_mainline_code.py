@@ -40,7 +40,7 @@ ANALOG_SENSOR_MAX_UPDATE_INTERVAL = 300		# max amt of time (secs) between update
 #****************************************** I2C INTERNAL TEMP,HUMIDITY SENSORS ********************************
 #
 #	Currently the only I2C peripherals supported are AHT20 temp and humidity sensors
-#   Experimental support for HTU31D
+#   Experimental support for HTU31D temp and humidity sensor
 #
 
 TEMP_HUMID_UPDATE_ENABLED_DEFAULT = True
@@ -57,9 +57,9 @@ INTERNAL_HUMID_SENSOR_URL_SUFFIX_BASE = "sensor.internal_humidity_"
 
 INTERNAL_HUMID_SENSOR_NAME_DEFAULT = "I2C Humidity"
 
-INTERNAL_TEMP_VARIANCE_MIN = 0.5
+INTERNAL_TEMP_VARIANCE_MIN = 0.1
 
-INTERNAL_HUMID_VARIANCE_MIN = 0.5
+INTERNAL_HUMID_VARIANCE_MIN = 0.1
 
 #******************************************* Sensor Enables ***********************************************
 #
@@ -277,6 +277,10 @@ def buildDataObject(base_params,specific_params):
     # now check for optional items and include them if avail
     if "unit_of_measurement" in specific_params:
         returnObject["attributes"]["unit_of_measurement"] = specific_params["unit_of_measurement"]
+    if "device_class" in specific_params:
+        returnObject["attributes"]["device_class"] = specific_params["device_class"]
+    if "state_class" in specific_params:
+        returnObject["attributes"]["state_class"] = specific_params["state_class"]
     if "ip_ad" in specific_params:
         returnObject["attributes"]["ip_Add"] = specific_params["ip_ad"]
     if "wifi_errors" in specific_params:
@@ -1222,6 +1226,8 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         "friendly_name":INTERNAL_TEMP_SENSOR_NAME_DEFAULT+" - "+picoIDShort,
         "type":"Temperature",
         "unit_of_measurement":"°F",
+        "device_class": "temperature",
+        "state_class": "measurement",
         }
     
     internal_temp_sensor_data_object = buildDataObject(base_object_params,internal_temp_sensor_specific_params)
@@ -1231,6 +1237,8 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         "friendly_name":INTERNAL_HUMID_SENSOR_NAME_DEFAULT+" - "+picoIDShort,
         "type":"Humidity",
         "unit_of_measurement":"%",
+        "device_class": "humidity",
+        "state_class": "measurement",
         }
     
     internal_humid_sensor_data_object = buildDataObject(base_object_params,internal_humid_sensor_specific_params)
@@ -1370,7 +1378,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         # reset input latch
         setS2SensorInputLatch()
     #
-    #	Internal I2C Temp, Humid Sensors (AHT20)
+    #	Internal I2C Temp, Humid Sensors (AHT20, HTU31D)
     #
     previousTemp = None
     previousHumid = None
