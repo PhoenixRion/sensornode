@@ -45,7 +45,7 @@ DEVICE_NAME_BASE = "SensorNode - "
                 
                 S2 - Motion Sensor OR Temp Sensor OR Water Sensor
                 
-                Support for i2c temp, humidity sensors (AHT20)
+                Support for i2c temp, humidity sensors (AHT20, HTU31D)
                 
                 WatchDog Timer
             
