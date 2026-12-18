@@ -1,12 +1,9 @@
 '''
-
-
     SensorNode Mainline Code
-    
+
     TNB Technologies, LLC
-    
+
     Tom Berarducci
-    
 '''
 
 from globals import homeAssistantUrl,VERSION,HA_MOTION_SENSOR_NAME_DEFAULT,MOTION_SENSOR_ENABLED_DEFAULT,HTTP_TIMEOUT,STATUS_UPDATE_INTERVAL_MINIMUM,STATUS_UPDATE_INTERVAL_MAXIMUM
@@ -19,6 +16,7 @@ from globals import INTERNET_CONNECTIVITY_CHECK_DURATION,WAIT_TIME_TICK,SENSORNO
 
 import adafruit_ahtx0
 import adafruit_htu31d
+import adafruit_mcp9808
 import adafruit_requests
 from sensorNodeUtils import wifi_reconnect,getSettingValueFromSettingsJson,getSleJumperEnables,Timer,getPicoIdShort,wd_feed,getPicoID,getSensorNodeDeviceName,getBoolSetting
 from sensorNodeUtils import getWifiSSID,getWifiPW,countLedTicks,turnOnWatchDog,updateCountSetting,getWatchDogIsRunning,getReportCounts, restartIntoStationMode,restartIntoAPMode
@@ -41,6 +39,7 @@ ANALOG_SENSOR_MAX_UPDATE_INTERVAL = 300		# max amt of time (secs) between update
 #
 #	Currently the only I2C peripherals supported are AHT20 temp and humidity sensors
 #   Experimental support for HTU31D temp and humidity sensor
+#   Experimental support for MCP9808 temp sensor
 #
 
 TEMP_HUMID_UPDATE_ENABLED_DEFAULT = True
@@ -132,7 +131,6 @@ HA_CONTACT_SENSOR_URL_BASE = "binary_sensor.contact_"	# this will be appended to
 CONTACT_SENSOR_ACTIVE_BOOLEAN_LEVEL = False				# when contact is active, this value is sent to HA to indicate 'on'
 
 CONTACT_SENSOR_INACTIVE_BOOLEAN_LEVEL = True
-
 
 #****************************************** Sensor S1 -Dry Contact Sensor - Latch ****************************************************
 #
@@ -249,14 +247,13 @@ def consoleUpdate(rebootNum):
 def getS2TempSensorValue(sensor,units="F"):
     #
     #	fetches latest temp
-    #    
+    #
     tempC = sensor.temperature
     if units == "C":
         return tempC
     else:
         tempF = round(centigradeToFahrenheit(tempC),1)
         return tempF
-
 
 def buildDataObject(base_params,specific_params):
     #
@@ -307,7 +304,7 @@ def buildDataObject(base_params,specific_params):
     if "status_update_interval" in specific_params:
         returnObject["attributes"]["status_update_interval_(sec)"] = specific_params["status_update_interval"]
     return returnObject
-    
+
 def checkWifiConnection():
     #
     #	checks to see if wifi is still connected, and if not tries to reconnect. If reconnection fails, then
@@ -326,7 +323,7 @@ def checkWifiConnection():
         else:
             print("\n\n---> Wifi reconnect attempt failed - restarting into AP mode...")
             restartIntoAPMode()
-            
+
     wd_feed()
     print("\nChecking Wifi Connection...\n")
     error = False
@@ -358,7 +355,6 @@ def checkWifiConnection():
             print("Connected to Wifi")
             return 0
 
-            
     else:
         print("\n\n---> ERROR Wifi NOT Connected - attempting to reconnect to wifi...\n")
         globalWifiErrorCount += 1
@@ -367,8 +363,7 @@ def checkWifiConnection():
             updateCountSetting('WIFI_ERRORS_COUNT',globalWifiErrorCount)
             print("\nDone w NV update\n\n")
         return reconnect(ssid,pw)
-            
-        
+
 def setUpS2Sensor(sensor_type,motion_en,water_en,temp_en):
     global s2_direct,s2_temp_sensor
     s2_direct = None
@@ -383,7 +378,7 @@ def setUpS2Sensor(sensor_type,motion_en,water_en,temp_en):
     #	WATER - if water sensor is attachd, the data pin will be read directly by the pico (active high - pulled down GPIO input)
     #	TEMP - if DS18B20 type temperature sensor is attached, the data pin will be read by pico using ds18b20 library
     #
-    
+
     #
     #	Now use S2 Sensor Type value to modify all S2 Sensor Enables, ensuring that only ONE enable is true
     #
@@ -403,7 +398,7 @@ def setUpS2Sensor(sensor_type,motion_en,water_en,temp_en):
         s2MotionSensorEnabled = s2WaterSensorEnabled = False
     else:
         print("\n\n---> NO S2 SENSORS SELECTED\n\n")
-        
+
     #
     #	if MOTION enabled, set up s2 direct and return
     #
@@ -463,7 +458,7 @@ def setUpS2Sensor(sensor_type,motion_en,water_en,temp_en):
     else:
         print("No S2 Sensor Enabled")
         return 0,s2MotionSensorEnabled,s2WaterSensorEnabled,s2TempSensorEnabled
-    
+
 def calcNoTicksNormalMode():
     if getWatchDogIsRunning():
         noTicks = int(LED_BLINK_DURATION_WD_ENABLED/WAIT_TIME_TICK)
@@ -479,7 +474,7 @@ def signalPowerOFF(dataStruct,ssid,pw,powerSensorTargetUrl):
     print("sending OFF to host...")
     sendSensorData("off",ssid,pw,dataStruct,powerSensorTargetUrl)
     print("\n\nSuccessfully Sent Power OFF to Host\n\n")
-    
+
 def signalPowerON(dataStruct,ssid,pw,powerSensorTargetUrl):
     #
     #	sends 'power on' signal to host
@@ -488,13 +483,15 @@ def signalPowerON(dataStruct,ssid,pw,powerSensorTargetUrl):
     print("sending ON to host...")
     sendSensorData("on",ssid,pw,dataStruct,powerSensorTargetUrl)
     print("\n\nSuccessfully Sent Power ON to Host\n\n")
-    
+
 def detectI2cPeripherals():
     #
     #	determines if I2C peripherals are present and returns enables and update intervals
     #
-    global tempHumidSensor
-    tempHumidSensor = None
+    global humidSensor
+    global tempSensor
+    humidSensor = None
+    tempSensor = None
     i2cAvailable = False
     print("\nChecking for installed I2C Peripherals...\n")
     SCL = board.GP1
@@ -516,25 +513,37 @@ def detectI2cPeripherals():
         #	look for AHTx0 first
         #
         try:
-            tempHumidSensor = adafruit_ahtx0.AHTx0(i2c)
+            humidSensor = adafruit_ahtx0.AHTx0(i2c)
+            tempSensor = humidSensor
             sensorName = "AHT20"
         except:
-            tempHumidSensor = None
+            humidSensor = None
+            tempSensor = None
 
         #
         #   look for HTU31D if AHTx0 not found
         #   check both addresses supported based on jumper
         #
-        if tempHumidSensor is None:
+        if humidSensor is None:
             for addr in (0x40, 0x41):
                 try:
-                    tempHumidSensor = adafruit_htu31d.HTU31D(i2c, address=addr)
+                    humidSensor = adafruit_htu31d.HTU31D(i2c, address=addr)
+                    tempSensor = humidSensor
                     sensorName = "HTU31D"
                     break
                 except Exception:
-                    tempHumidSensor = None
-         
-        if tempHumidSensor is not None and TEMP_HUMID_UPDATE_ENABLED_DEFAULT:
+                    humidSensor = None
+
+        if tempSensor is None:
+            for addr in range(0x18, 0x20):
+                try:
+                    tempSensor = adafruit_mcp9808.MCP9808(i2c, address=addr)
+                    sensorName = "MCP9808"
+                    break
+                except Exception:
+                    tempSensor = None
+
+        if TEMP_HUMID_UPDATE_ENABLED_DEFAULT and (humidSensor is not None or tempSensor is not None):
             print(sensorName)
             i2cUpdateEnabled = True
 
@@ -542,10 +551,16 @@ def detectI2cPeripherals():
 
 def getTempHumidReadings():
     # gets latest temp and humid readings
-    global tempHumidSensor
-    tempC = tempHumidSensor.temperature
-    humidity = round(tempHumidSensor.relative_humidity,1)
+    global tempSensor
+    global humidSensor
+
+    tempC = tempSensor.temperature
     tempF = round(centigradeToFahrenheit(tempC),1)
+
+    humidity = None
+    if humidSensor is not None:
+        humidity = round(humidSensor.relative_humidity,1)
+
     return tempF,humidity
 
 def centigradeToFahrenheit(tempC):
@@ -557,7 +572,7 @@ def getSensorNodeType(contactEnabled,s2MotionEnabled,internalTempHumidEnabled,po
     #
     #	determines type value to report to HA based upon installed and enabled sensors
     #
-    
+
     def addSensorValue(sensorString,returnString,slashNumber):
         # adds appropriate sensor string to type descriptor string
         if sensorString != "":
@@ -565,10 +580,9 @@ def getSensorNodeType(contactEnabled,s2MotionEnabled,internalTempHumidEnabled,po
             if slashNumber > 0:
                 returnString += "/"
                 slashNumber -= 1
-        
+
         return returnString,slashNumber
-    
-    
+
     returnType = SENSORNODE_TYPE+" - "
     contactString = s2MotionString = tempHumidString = powerString = s2TempString = s2WaterString = ""
     noSensors = 0
@@ -591,9 +605,9 @@ def getSensorNodeType(contactEnabled,s2MotionEnabled,internalTempHumidEnabled,po
         s2WaterString = "S2-Water"
         noSensors += 1
     noSlashes = noSensors - 1
-    
+
     # now build the type descriptor string
-    
+
     if noSensors == 0:
         returnType += "No Sensors Found"
     else:
@@ -603,10 +617,8 @@ def getSensorNodeType(contactEnabled,s2MotionEnabled,internalTempHumidEnabled,po
         returnType,noSlashes = addSensorValue(powerString,returnType,noSlashes)
         returnType,noSlashes = addSensorValue(s2TempString,returnType,noSlashes)
         returnType,noSlashes = addSensorValue(s2WaterString,returnType,noSlashes)
-    
+
     return returnType
-
-
 
 def resetS2SensorInputLatch():
     #
@@ -691,7 +703,7 @@ def httpPost(targetUrl,headers,data):
     # first convert to JSON
     jsonData = json.dumps(data)
     wd_feed()
-    try: 
+    try:
         response = requests.post(targetUrl,headers=headers,data=jsonData,timeout=HTTP_TIMEOUT)
     except:
         wd_feed()
@@ -718,7 +730,7 @@ def httpPost(targetUrl,headers,data):
         else:
             print("HTTP POST Successful\n")
             return 0
-        
+
 def retrySendData(timeDelay,targetUrl,headers,sensorData):
     #
     #	retries sending data to HA using variable time delay
@@ -731,7 +743,7 @@ def retrySendData(timeDelay,targetUrl,headers,sensorData):
     # post data to ha
     status = httpPost(targetUrl,headers,sensorData)
     wd_feed()
-    return status   
+    return status
 
 def sendSensorData(sensorValue,ssid,pw,sensorData,targetUrl):
     global headers,requests,globalErrorCount,globalSentCount,checkWifiConnectionEnabled
@@ -741,7 +753,7 @@ def sendSensorData(sensorValue,ssid,pw,sensorData,targetUrl):
     #	If send fails, it first checks wifi connection - if wifi is not connected several retries are made to connect to wifi, if all of them fail, pico is restarted
     #	if wifi connection is verified, then it retries send data operation using variable time backoff each time for up to 5 retries - if all retries fail, pico is restarted
     #
-    
+
     def sendOKStatusAndReturn():
         global globalSentCount
         wd_feed()
@@ -815,16 +827,14 @@ def sendSensorData(sensorValue,ssid,pw,sensorData,targetUrl):
         print("\n\nSensor Data Successfully Sent to HA\n\n")
         sendOKStatusAndReturn()
 
-
 def setData(value,dataStruct):
     global contactSensorInactiveValue,contactSensorActiveValue,contactSensorOnlineValue
     global s2MotionSensorInactiveValue,s2MotionSensorActiveValue,s2MotionSensorOnlineValue
     global s2WaterSensorInactiveValue,s2WaterSensorActiveValue,s2WaterSensorOnlineValue
     # sets sensor value based upon sensor value
     # NOTE: sensor contact closure is ACTIVE LOW
-    
-    sensorType = dataStruct['attributes']['type']
 
+    sensorType = dataStruct['attributes']['type']
     #print("\nInside setData - value = ",value,", type = ",sensorType,"\n")
 
     if sensorType == 'Contact':
@@ -872,7 +882,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     #
     #
     global contactSensorInactiveValue,contactSensorActiveValue,contactSensorOnlineValue,ssid,pw,globalIPAddress,checkWifiConnectionEnabled,checkWifiIPAdd
-    global s2MotionSensorInactiveValue,s2MotionSensorActiveValue,s2MotionSensorOnlineValue,tempHumidSensor,s2_direct,s2_temp_sensor,globalErrorCount,globalSentCount
+    global s2MotionSensorInactiveValue,s2MotionSensorActiveValue,s2MotionSensorOnlineValue,humidSensor,tempSensor,s2_direct,s2_temp_sensor,globalErrorCount,globalSentCount
     global headers,sensor_data,requests,globalWifiErrorCount,s2WaterSensorInactiveValue,s2WaterSensorActiveValue,s2WaterSensorOnlineValue,statusUpdatesEnabled
     print("\n\n---> RUNNING MAIN LOOP CODE\n\n")
     gc.enable()
@@ -913,7 +923,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     contactSensorActiveValue = getSettingValueFromSettingsJson(jsonDataStruct,'CONTACT_SENSOR_ACTIVE_VALUE',CONTACT_SENSOR_ACTIVE_VALUE_DEFAULT)
     contactSensorOnlineValue = getSettingValueFromSettingsJson(jsonDataStruct,'CONTACT_SENSOR_ONLINE_VALUE',CONTACT_SENSOR_ONLINE_VALUE_DEFAULT)
     contact_sensor_closed_duration = getSettingValueFromSettingsJson(jsonDataStruct,'CONTACT_SENSOR_CLOSED_DURATION',CONTACT_SENSOR_CLOSED_DURATION_DEFAULT)
-    contactSensorEnabled = getBoolSetting('CONTACT_SENSOR_ENABLED',CONTACT_SENSOR_ENABLED_DEFAULT,jsonDataStruct)    
+    contactSensorEnabled = getBoolSetting('CONTACT_SENSOR_ENABLED',CONTACT_SENSOR_ENABLED_DEFAULT,jsonDataStruct)
     #
     #	S2 Motion Sensor Settings
     #
@@ -953,27 +963,27 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     #
     #
     #
-    #	S2 Sensor - configure sensor 
+    #	S2 Sensor - configure sensor
     #
     # 	This func makes sure only ONE s2 sensor is enabled and configured at once
     #
     status,s2MotionSensorEnabled,s2WaterSensorEnabled,s2TempSensorEnabled = setUpS2Sensor(s2SensorType,s2MotionSensorEnabled,s2WaterSensorEnabled,s2TempSensorEnabled)
     if status != 0:
         print("\n\n---> ERROR - setUpS2Sensor returned an ERROR!! \n\n")
-        
+
     #
     #	SensorNode NAME Suffix Setting - If set, this text will be APPENDED to the END of the declared sensornode name transmitted to HA
     #
     snNameSuffix = getSettingValueFromSettingsJson(jsonDataStruct,'SENSORNODE_NAME','')
     print("SensorNode Name Suffix: ",snNameSuffix)
-    
+
     #
     #	read stored diagnostic count values from settings json (reboot count already read in)
     #
     globalErrorCount = getSettingValueFromSettingsJson(jsonDataStruct,'SEND_DATA_ERRORS_COUNT',0)
     globalSentCount = getSettingValueFromSettingsJson(jsonDataStruct,'SEND_DATA_COUNT',0)
     globalWifiErrorCount = getSettingValueFromSettingsJson(jsonDataStruct,'WIFI_ERRORS_COUNT',0)
-        
+
     gc.collect()
     #
     #	detect i2c devices attached
@@ -988,7 +998,8 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         print("Detected Temperature/Humidity internal sensors:\n")
         tempF,humidity = getTempHumidReadings()
         print("Temp: ",tempF," deg F")
-        print("Humid: ",humidity,"%")
+        if humidity is not None:
+            print("Humid: ",humidity,"%")
         print("\n\n")
     else:
         print("\nTemp/Humidity Sensor Not Available.\n")
@@ -1001,14 +1012,14 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     else:
         powerMonitorEnabled = False
         print("\nPower Monitor NOT Detected\n")
-        
+
     #
     #	SensorNode Device Settings
     #
     sensornodeFriendlyName = getSettingValueFromSettingsJson(jsonDataStruct,'sensornode_friendly_name',SENSORNODE_NAME_DEFAULT)
     #
     #	general settings
-    #    
+    #
     ha_url_prefix = getSettingValueFromSettingsJson(jsonDataStruct,'HA_URL_PREFIX',homeAssistantUrl)
     homeAssistantUrl_base = ha_url_prefix+"/api/states/"
     homeAssistantLongLivedAccessToken = getSettingValueFromSettingsJson(jsonDataStruct,'HA_LLAT',None)
@@ -1044,7 +1055,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     print("globalSentCount: ",globalSentCount)
     print("globalWifiErrorCount: ",globalWifiErrorCount)
     print("\n\n")
-        
+
     # calculate number of timer ticks required to count intervals
     status_led_ticks = calcNoTicksNormalMode()
     connectivity_check_ticks = int(INTERNET_CONNECTIVITY_CHECK_DURATION/WAIT_TIME_TICK)
@@ -1066,7 +1077,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     else:
         checkWifiConnectionEnabled = False
     print("\nCheck Wifi Connection Enable = ",checkWifiConnectionEnabled,"\n")
-    
+
     #
     #	Get status update parameters
     #
@@ -1085,9 +1096,9 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     #
     #	Setup Timers
     #
-    
+
     # status update timer
-    
+
     # set a timer to fire once every statusUpdateInterval to update status
     if statusUpdatesEnabled:
         # status update timer
@@ -1097,7 +1108,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         # status update active duration timer
         statusUpdateActiveDurationTimer = Timer()
         statusUpdateActiveDurationTimer.timeDelay = status_update_active_duration
-    
+
     # contact closure timer
     if contactSensorEnabled:
         contactClosureTimer = Timer()
@@ -1110,7 +1121,6 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         tempHumidSensorSamplingTimer = Timer()
         tempHumidSensorSamplingTimer.timeDelay = TEMP_HUMID_SAMPLING_INTERVAL
 
-    
     # Wifi Check Timer
     if checkWifiConnectionEnabled:
         wifiCheckTimer = Timer()
@@ -1124,24 +1134,22 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     sensorNodeDeviceName = getSensorNodeDeviceName()
     if snNameSuffix != '':
         sensorNodeDeviceName = sensorNodeDeviceName+' - '+snNameSuffix
-        
+
     homeAssistantUrl_sensornode = homeAssistantUrl_base+SENSORNODE_URL_SUFFIX_BASE+picoIDShort
-    
+
     homeAssistantUrl_contact = homeAssistantUrl_base+contact_sensor_url_suffix+picoIDShort
     homeAssistantUrl_motion = homeAssistantUrl_base+motion_sensor_url_suffix+picoIDShort
     homeAssistantUrl_s2_water = homeAssistantUrl_base+s2Water_sensor_url_suffix+picoIDShort
     homeAssistantUrl_s2_temp = homeAssistantUrl_base+s2Temp_sensor_url_suffix+picoIDShort
-    
+
     # OPTIONAL power monitor url
     if powerMonitorEnabled:
         POWER_MONITOR_URL_BASE = homeAssistantUrl_base+"binary_sensor.power_"
         homeAssistantUrl_power = POWER_MONITOR_URL_BASE+picoIDShort
-    
-    
+
     if tempHumidUpdateEnabled:
         homeAssistantUrl_internal_temp = homeAssistantUrl_base+INTERNAL_TEMP_SENSOR_URL_SUFFIX_BASE+picoIDShort
         homeAssistantUrl_internal_humidity = homeAssistantUrl_base+INTERNAL_HUMID_SENSOR_URL_SUFFIX_BASE+picoIDShort
-    
 
     print("\n\nhomeAssistantUrl_sensornode: ",homeAssistantUrl_sensornode)
     print("homeAssistantUrl_contact: ",homeAssistantUrl_contact)
@@ -1158,7 +1166,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     #	Set up socketpool, requests session
     #
     pool = socketpool.SocketPool(wifi.radio)
-    wd_feed()   
+    wd_feed()
     requests = adafruit_requests.Session(pool,ssl.create_default_context())
     #
     #	parameters for REST CALL to HA
@@ -1178,7 +1186,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         "firmware_version":VERSION,
         "name":sensorNodeDeviceName,
         }
-    
+
     #
     #	attributes specific to each element
     #
@@ -1188,12 +1196,12 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         "type":"Contact",
         "closed_duration":contact_sensor_closed_duration,
         }
-    
+
     contact_sensor_data_object = buildDataObject(base_object_params,contact_sensor_specific_params)
-    
+
     if sensornodeFriendlyName == "not set":
         sensornodeFriendlyName = sensorNodeDeviceName
-        
+
     if getReportCounts():
         sensornode_specific_params = {
             "state":"off",
@@ -1218,7 +1226,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
     else:
         # Add 'disabled' if not enabled
         sensornode_specific_params["status_update_interval"] = "Status Updates Disabled"
-    
+
     sensornode_device_data_object = buildDataObject(base_object_params,sensornode_specific_params)
 
     internal_temp_sensor_specific_params = {
@@ -1229,9 +1237,9 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         "device_class": "temperature",
         "state_class": "measurement",
         }
-    
+
     internal_temp_sensor_data_object = buildDataObject(base_object_params,internal_temp_sensor_specific_params)
-    
+
     internal_humid_sensor_specific_params = {
         "state":0.0,
         "friendly_name":INTERNAL_HUMID_SENSOR_NAME_DEFAULT+" - "+picoIDShort,
@@ -1240,11 +1248,11 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         "device_class": "humidity",
         "state_class": "measurement",
         }
-    
+
     internal_humid_sensor_data_object = buildDataObject(base_object_params,internal_humid_sensor_specific_params)
-    
+
     # 	Build Data Object for S2 Connector Sensor (depending upon type selected in settings and board Jumper J3)
-    
+
     if s2MotionSensorEnabled:
         motion_sensor_specific_params = {
             "state": "off",
@@ -1252,7 +1260,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
             "active_duration": motion_sensor_active_duration,
             "type":"Motion",
             }
-        
+
         motion_sensor_data_object = buildDataObject(base_object_params,motion_sensor_specific_params)
     elif s2TempSensorEnabled:
         s2_temp_sensor_specific_params = {
@@ -1262,7 +1270,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
             "unit_of_measurement":"°F",
             "sampling_interval":s2TempSensorSamplingInterval,
             }
-        
+
         s2_temp_sensor_data_object = buildDataObject(base_object_params,s2_temp_sensor_specific_params)
     elif s2WaterSensorEnabled:
         s2_water_sensor_specific_params = {
@@ -1270,9 +1278,9 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
             "friendly_name":s2WaterSensorFriendlyName+" - "+picoIDShort,
             "type":"Water",
             }
-        
+
         s2_water_sensor_data_object = buildDataObject(base_object_params,s2_water_sensor_specific_params)
-    
+
     #
     #	OPTIONAL Power Monitor Data object
     #
@@ -1281,7 +1289,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         "friendly_name":"Power Monitor - "+picoIDShort,
         "type":"Power",
         }
-    
+
     power_monitor_sensor_data_object = buildDataObject(base_object_params,power_monitor_sensor_specific_params)
 
     print("\nSending initial sensor data...\n")
@@ -1402,36 +1410,36 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         #
         wd_feed()
         #  send actual value
-        sendSensorData(humid,ssid,pw,internal_humid_sensor_data_object,homeAssistantUrl_internal_humidity)
-        print("\ninternal humidity sensor status update completed successfully.\n")
+        if humid is not None:
+            sendSensorData(humid,ssid,pw,internal_humid_sensor_data_object,homeAssistantUrl_internal_humidity)
+            print("\ninternal humidity sensor status update completed successfully.\n")
 
     #
     #	Power Monitor
     #
     if powerMonitorEnabled:
         wd_feed()
-        # initially only send 'online' to server 
+        # initially only send 'online' to server
         sendSensorData('online',ssid,pw,power_monitor_sensor_data_object,homeAssistantUrl_power)
         wd_feed()
         print("\nmotion sensor status update completed successfully.\n")
-         
 
-    # then loop, checking sensor for changes, only send data when state changes, then wait sensor_closed_duration sec before checking again    
+    # then loop, checking sensor for changes, only send data when state changes, then wait sensor_closed_duration sec before checking again
 
     ledTicks = status_led_ticks
     connTicks = connectivity_check_ticks
-    
+
     print("\nStarting Sensor Loop...\n")
-    
+
     powerOffSignaled = False
     powerOnSignaled = False
 
     gc.collect()
-    
+
     time.sleep(1)
-    
+
     consoleUpdate(reboot_count)
-    
+
     #
     #	MAIN LOOP - Continually Scan for Sensor activity and act accordingly forever
     #
@@ -1444,7 +1452,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         #
         #	Detect when sensors ACTUATE
         #
-        
+
         if powerMonitorEnabled:
             if power_is_out_pin.value == False and powerOffSignaled == False:
                 # if pwr goes out signal to HA EVEN IF STATUS UPDATE IS ACTIVE
@@ -1460,7 +1468,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
                 signalPowerON(power_monitor_sensor_data_object,ssid,pw,homeAssistantUrl_power)
                 wd_feed()
                 status_led_ticks = calcNoTicksNormalMode()
-        
+
         if contactSensorEnabled and statusUpdateActive == False:
             if contact_sensor_latch_Q.value == False:
                 #
@@ -1516,7 +1524,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
                 s2WaterDetected = True
                 sendSensorData(S2_WATER_SENSOR_ACTIVE_BOOLEAN_LEVEL,ssid,pw,s2_water_sensor_data_object,homeAssistantUrl_s2_water)
                 print("water status updated to HA")
-            
+
         time.sleep(WAIT_TIME_TICK)
         wd_feed()
         #
@@ -1529,7 +1537,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
         #
         #	SensorNode device will be updated to HA in this fashion
         #
-        #	All DIGITAL sensors (e.g. contact, motion, water) will send current sensor value (active/inactive) every update interval 
+        #	All DIGITAL sensors (e.g. contact, motion, water) will send current sensor value (active/inactive) every update interval
         #
         #	Analog sensors (e.g. temp, humid) will update periodically using ANALOG_SENSOR_MAX_UPDATE_INTERVAL so they are not included here
         #
@@ -1575,7 +1583,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
             if contactClosureActive == True and contactClosureTimer.isItTime() == True and contact_sensor_latch_Q.value == True:
                 # if timer has fired, and latch indicates no more pulses, then test direct value to determine if contact is settled open or closed
                 if contact_sensor_direct.value == False:
-                    print("\n\n----> **** Contact Sensor is OPEN. ****\n") 
+                    print("\n\n----> **** Contact Sensor is OPEN. ****\n")
                     # if direct value indicates contact is OPEN then wait debounce time and
                     sendSensorData(contact_sensor_latch_Q.value,ssid,pw,contact_sensor_data_object,homeAssistantUrl_contact)
                     print("contact sensor status updated to HA")
@@ -1626,7 +1634,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
                         pwrMessage = "on"
                     sendSensorData(pwrMessage,ssid,pw,power_monitor_sensor_data_object,homeAssistantUrl_power)
                 print("Successfully sent status update...")
-                
+
         if s2TempSensorEnabled and s2SensorTimer.isItTime():
             #
             #	S2 Temp Sensor - sample sensor value every time s2SensorTimer fires if enabled
@@ -1639,7 +1647,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
             #print("Current S2 Temp = ",current_s2_temp)
             deltaTemp = abs(current_s2_temp-previous_s2_temp)
             s2SensorTimer.clearTimer()
-            
+
             if deltaTemp >= S2_TEMP_SENSOR_VARIANCE_MIN or s2TempSensorMaxDelayTimer.isItTime():
                 print("\n\ns2 temp sensor -  sending updated temp value...")
                 print("S2 Temp: ",current_s2_temp,"degrees F")
@@ -1648,8 +1656,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
                 previous_s2_temp = current_s2_temp
                 sendSensorData(current_s2_temp,ssid,pw,s2_temp_sensor_data_object,homeAssistantUrl_s2_temp)
                 print("\ns2 temp sensor update completed successfully.\n")
-            
-                
+
         if tempHumidUpdateEnabled and tempHumidSensorSamplingTimer.isItTime():
             #
             #	I2C Temp/Humid sensors
@@ -1664,7 +1671,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
                 print("\n\nI2C Temp check - previous temp = ",previousTemp,", current temp = ",temp,"\n")
                 sendSensorData(temp,ssid,pw,internal_temp_sensor_data_object,homeAssistantUrl_internal_temp)
 
-            if abs(humid-previousHumid) >= INTERNAL_HUMID_VARIANCE_MIN or tempHumidSensorTimer.isItTime():
+            if humid is not None and (abs(humid-previousHumid) >= INTERNAL_HUMID_VARIANCE_MIN or tempHumidSensorTimer.isItTime()):
                 previousHumid = humid
                 print("\n\nI2C Humid check - previous humid = ",previousHumid,", current humid = ",humid,"\n")
                 sendSensorData(humid,ssid,pw,internal_humid_sensor_data_object,homeAssistantUrl_internal_humidity)
@@ -1672,7 +1679,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
             if tempHumidSensorTimer.isItTime():
                 tempHumidSensorTimer.clearTimer()			# reset max delay timer for next event interval
             tempHumidSensorSamplingTimer.clearTimer()		# reset timer for next sampling interval
-                    
+
         if checkWifiConnectionEnabled:
             if wifiCheckTimer.isItTime() and statusUpdateActive == False:
                 print("\n*************************************\n")
@@ -1685,7 +1692,7 @@ def main_loop_code(ipAd,reboot_count,jsonDataStruct={}):
                 else:
                     print("Wifi OK\n")
                 print("\n*************************************\n")
-              
+
         loopCount += 1
         if loopCount %1000 == 0:
             gc.collect()
