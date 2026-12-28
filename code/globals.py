@@ -2,10 +2,10 @@
 
     SensorNode GLOBAL DECLARES
     ..
-    
+
 '''
 
-VERSION = "1.063"
+VERSION = "1.064"
 
 AP_PW = "Sensor.N0de"
 
@@ -39,7 +39,7 @@ REPORT_COUNTS_DEFAULT = False			# enables storing of diagnostic data in NV memor
 #	OLD = Only Motion sensor is supported (default)
 #	NEW = Board supports Motion, Temp, or Water sensors (must be board REV 2.41 or HIGHER)
 #
-#	NOTE: When using 'New' configuration, board jumper J3 must also be set properly for either 'temp' or 'motion/water' to support these sensors     
+#	NOTE: When using 'New' configuration, board jumper J3 must also be set properly for either 'temp' or 'motion/water' to support these sensors
 #
 
 S2_SENSOR_CONFIGURATION = "NEW"
@@ -112,5 +112,3 @@ HTTP_TIMEOUT = 7							# max timeout for all http posts to HA
 WIFI_RECONNECT_TRIES = 5 		# no of retries to connect before going into AP MODE
 
 WIFI_CHECK_ENABLE_DEFAULT = False
-
-

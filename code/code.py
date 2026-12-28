@@ -1,13 +1,13 @@
 '''
 
     SensorNode code.py startup Code
-    
+
     code.py
-    
+
     TNB Technologies,LLC
-    
+
     Tom Berarducci
-    
+
 '''
 
 import gc
@@ -16,11 +16,8 @@ gc.collect()
 freeMem = gc.mem_free()
 print("Top of code - Free Memory = ",freeMem)
 
-
 import os
 import ipaddress
-
-
 
 import json
 from sensorNodeUtils import wd_feed,readSettingsFile,getSettingValueFromSettingsJson,wifi_reconnect,updateCountSetting,setLeds
@@ -33,28 +30,26 @@ gc.collect()
 freeMem = gc.mem_free()
 print("after imports freemem = ",freeMem)
 
-
 DEVICE_NAME_BASE = "SensorNode - "
-
 
 '''
 
                 SensorNode
-                
+
                 S1 - Dry Contact Closure Sensor
-                
+
                 S2 - Motion Sensor OR Temp Sensor OR Water Sensor
-                
-                Support for i2c temp, humidity sensors (AHT20, HTU31D)
-                
+
+                Support for i2c temp, humidity sensors (AHT20, HTU31D, MCP9808)
+
                 WatchDog Timer
-            
+
                 Optional Power Monitor
-                
+
                 by TNB Technologies, LLC
-                
+
                 (c) 2024, All Rights Reserved
-                
+
 '''
 
 def main():
@@ -78,7 +73,7 @@ def main():
             print("\n\n---> ERROR attempting to create empty settings file!! --> Could not write file.\n\n")
         else:
             print("\n\nCould not find settings file - created new empty file in non-volatile storage...\n\n")
-            
+
     # set up led enables
     sle_jumper_enables = getSettingValueFromSettingsJson(jsonDataStruct,'SLE_JUMPER_ENABLES',SLE_JUMPER_ENABLES)
     setSleJumperEnables(sle_jumper_enables)
@@ -86,7 +81,7 @@ def main():
     setLeds()
     # turn on enabled leds
     setLeds(True)
-    
+
     #
     #	increment reboot count and restore in nv mem; create it and store if not there
     #
@@ -100,7 +95,6 @@ def main():
     # set it for all modules to access
     setReportCounts(settings_report_counts)
     if getReportCounts(): updateCountSetting('REBOOT_COUNT',settings_reboot_count)
-
 
     # get unique id
     picoID,picoIDShort = getPicoUID()
